@@ -4,6 +4,7 @@ import CoreFoundation
 enum GoutouError: LocalizedError {
     case invalid(String)
     case http(Int)
+    case api(Int, String)
     case network
     case cancelled
 
@@ -14,6 +15,11 @@ enum GoutouError: LocalizedError {
             let hint = [401: "请检查密钥", 402: "请检查余额", 403: "请检查账号访问权限",
                         429: "请求过多，请稍后再试"][status] ?? "请检查模型、接口地址与服务状态"
             return "接口 HTTP \(status)：\(hint)"
+        case .api(let status, let detail):
+            let hint = [401: "请检查密钥", 402: "请检查余额", 403: "请检查账号访问权限",
+                        429: "请求过多，请稍后再试"][status] ?? "请检查模型、接口地址与服务状态"
+            let text = detail.trimmed
+            return text.isEmpty ? "接口 HTTP \(status)：\(hint)" : "接口 HTTP \(status)：\(hint)（服务端：\(text.prefix(200))）"
         case .network: return "连接失败或超时，请检查网络与接口地址"
         case .cancelled: return "已取消"
         }

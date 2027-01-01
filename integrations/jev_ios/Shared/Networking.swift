@@ -61,7 +61,7 @@ final class HTTPTransport: JSONTransport {
             let (data, response) = try await session.data(for: request)
             try Task.checkCancellation()
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            guard status == 200 else { throw GoutouError.http(status) }
+            guard status == 200 else { throw GoutouError.api(status, Self.serverMessage(data)) }
             guard data.count <= 256_000,
                   let result = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                 throw GoutouError.invalid("接口响应过大或不是 JSON")
@@ -75,6 +75,17 @@ final class HTTPTransport: JSONTransport {
 
     func invalidate() { session.invalidateAndCancel() }
     deinit { session.invalidateAndCancel() }
+
+    /// Surface the provider's own error message (e.g. "Model Not Exist") instead of only the status code.
+    private static func serverMessage(_ data: Data) -> String {
+        if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let error = object["error"] as? [String: Any], let message = error["message"] as? String {
+                return message.trimmed
+            }
+            if let message = object["message"] as? String { return message.trimmed }
+        }
+        return String(data: data.prefix(400), encoding: .utf8)?.trimmed ?? ""
+    }
 }
 
 struct ModelAPI {
@@ -93,12 +104,31 @@ struct ModelAPI {
         return url
     }
 
+    /// The settings field is free text and users paste marketing names such as
+    /// "DeepSeek-V4.1-Flash". Map those (and retired aliases) to the IDs the
+    /// official endpoint accepts: deepseek-flash / deepseek-v4-pro.
+    static func canonicalDeepSeekModel(_ raw: String) -> String {
+        let value = raw.trimmed
+        let key = value.lowercased().replacingOccurrences(of: " ", with: "")
+            .replacingOccurrences(of: "_", with: "-")
+        switch key {
+        case "deepseek-v4.1-flash", "deepseek-v4.1flash", "deepseek-v4-flash", "deepseek-v4flash",
+             "deepseek-flash", "deepseek-chat", "deepseek-reasoner", "deepseek-v4.1", "deepseek-v4":
+            return "deepseek-flash"
+        case "deepseek-v4-pro", "deepseek-v4pro", "deepseek-v4.1-pro", "deepseek-v4.1pro", "deepseek-pro":
+            return "deepseek-v4-pro"
+        default:
+            return value
+        }
+    }
+
     func chat(_ messages: [ChatMessage], provider: ReplyProvider, tokenWeights: Bool = false,
               model: String? = nil, json: Bool = true) async throws -> Completion {
         try Task.checkCancellation()
         if tokenWeights && provider != .deepseek { throw GoutouError.invalid("策略 token 权重仅用于 DeepSeek 官方接口") }
         let base = provider == .deepseek ? "https://api.deepseek.com" : "https://openrouter.ai/api/v1"
-        let selected = model ?? (provider == .deepseek ? config.deepseekModel : config.openrouterModel)
+        let requested = model ?? (provider == .deepseek ? config.deepseekModel : config.openrouterModel)
+        let selected = provider == .deepseek ? Self.canonicalDeepSeekModel(requested) : requested.trimmed
         guard !selected.trimmed.isEmpty else { throw GoutouError.invalid("请填写模型 ID") }
         var body: [String: Any] = ["model": selected, "messages": messages.map(\.payload),
                                    "stream": false, "max_tokens": tokenWeights ? 8 : 2500,
