@@ -191,13 +191,19 @@ final class GoutouStore {
 enum CredentialVault {
     static let services = ["deepseek", "openrouter", "jev"]
     #if os(iOS)
+    // Builds signed outside Xcode (unsigned IPA + a re-sign tool) may not get
+    // the AppIdentifierPrefix in the built Info.plist or a shared keychain
+    // access group, so the shared App Group defaults are the source of truth.
+    // The keychain is kept as a best-effort mirror for Xcode-signed installs.
+    private static var sharedDefaults: UserDefaults? { UserDefaults(suiteName: GoutouStore.group) }
+    private static func defaultsKey(_ name: String) -> String { "credential." + name }
     private static func query(_ name: String) throws -> [String: Any] {
         guard services.contains(name), let group = Bundle.main.object(forInfoDictionaryKey: "GoutouKeychainGroup") as? String,
               !group.contains("$("), !group.isEmpty else { throw GoutouError.invalid("共享钥匙串配置未完成，请检查两个 target 的 Keychain Sharing") }
         return [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "ai.goutoujunshi.ios." + name,
                 kSecAttrAccount as String: "default", kSecAttrAccessGroup as String: group]
     }
-    static func read(_ name: String) throws -> String {
+    private static func keychainRead(_ name: String) throws -> String {
         var query = try query(name)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -209,9 +215,7 @@ enum CredentialVault {
         }
         return value
     }
-    static func write(_ value: String, name: String) throws {
-        let value = value.trimmed
-        guard !value.isEmpty, value.count <= 1024 else { throw GoutouError.invalid("请输入有效的 API Key") }
+    private static func keychainWrite(_ value: String, name: String) throws {
         let query = try query(name)
         let attributes: [String: Any] = [kSecValueData as String: Data(value.utf8),
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
@@ -221,9 +225,34 @@ enum CredentialVault {
         }
         guard status == errSecSuccess else { throw GoutouError.invalid("密钥保存失败（\(status)），请检查共享钥匙串签名") }
     }
-    static func delete(_ name: String) throws {
+    private static func keychainDelete(_ name: String) throws {
         let status = SecItemDelete(try query(name) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw GoutouError.invalid("无法删除密钥（\(status)）") }
+    }
+    static func read(_ name: String) throws -> String {
+        guard services.contains(name) else { throw GoutouError.invalid("未知的密钥服务") }
+        if let value = sharedDefaults?.string(forKey: defaultsKey(name)), !value.isEmpty { return value }
+        // Legacy fallback: an earlier Xcode-signed install may hold the key in the keychain.
+        if let value = try? keychainRead(name), !value.isEmpty { return value }
+        return ""
+    }
+    static func write(_ value: String, name: String) throws {
+        let value = value.trimmed
+        guard services.contains(name) else { throw GoutouError.invalid("未知的密钥服务") }
+        guard !value.isEmpty, value.count <= 1024 else { throw GoutouError.invalid("请输入有效的 API Key") }
+        guard let defaults = sharedDefaults else {
+            throw GoutouError.invalid("共享配置未连接：请在 Xcode 为 App 与键盘配置相同 App Group 和开发者 Team")
+        }
+        defaults.set(value, forKey: defaultsKey(name))
+        defaults.synchronize()
+        // Best-effort: ignore keychain entitlement failures on re-signed builds.
+        try? keychainWrite(value, name: name)
+    }
+    static func delete(_ name: String) throws {
+        guard services.contains(name) else { throw GoutouError.invalid("未知的密钥服务") }
+        sharedDefaults?.removeObject(forKey: defaultsKey(name))
+        sharedDefaults?.synchronize()
+        try? keychainDelete(name)
     }
     #else
     static func read(_ name: String) throws -> String { "" }

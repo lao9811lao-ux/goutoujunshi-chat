@@ -57,7 +57,7 @@ struct ProviderView: View {
                 if testing { HStack { ProgressView(); Button("取消测试") { cancelTest(); message = "已取消" } } }
                 Text(message).font(.footnote).foregroundStyle(Palette.secondary).textSelection(.enabled)
             } footer: {
-                Text("密钥保存在 App 与键盘共享的本机钥匙串，已存 Key 不回显；空白表示保留原 Key。聊天仅在你确认分析时发送到所选接口。")
+                Text("密钥保存在 App 与键盘共享的本机配置中（仅本设备），已存 Key 不回显；空白表示保留原 Key。聊天仅在你确认分析时发送到所选接口。")
             }
             Section("本地数据") {
                 Button("清除键盘暂存与等待取用的内容") {
