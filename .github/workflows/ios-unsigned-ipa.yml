@@ -1,0 +1,48 @@
+name: Build unsigned device IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: integrations/jev_ios
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Offline core and project checks
+        run: bash tools/check.sh
+
+      - name: Build device app without signing
+        run: >-
+          xcodebuild -project GoutouJunshi.xcodeproj -scheme GoutouJunshi
+          -configuration Release
+          -destination 'generic/platform=iOS'
+          -derivedDataPath build-ipa
+          CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+          build
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP=build-ipa/Build/Products/Release-iphoneos/GoutouJunshi.app
+          test -d "$APP"
+          rm -rf build-ipa/ipaout
+          mkdir -p build-ipa/ipaout/Payload
+          cp -R "$APP" build-ipa/ipaout/Payload/
+          cd build-ipa/ipaout
+          zip -qry ../GoutouJunshi-unsigned.ipa Payload
+          ls -la ../GoutouJunshi-unsigned.ipa
+          unzip -l ../GoutouJunshi-unsigned.ipa | head -60
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: GoutouJunshi-unsigned-ipa
+          path: integrations/jev_ios/build-ipa/GoutouJunshi-unsigned.ipa
+          if-no-files-found: error
