@@ -2,13 +2,19 @@ name: Build unsigned device IPA
 
 on:
   workflow_dispatch:
+    inputs:
+      runner_label:
+        description: macOS runner label
+        required: false
+        default: macos-15
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner_label || 'macos-15' }}
     defaults:
       run:
         working-directory: integrations/jev_ios
